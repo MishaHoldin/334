@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+    <meta charset="UTF-8" />
+    <title>Lead Form</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+        body {
+            font-family: Helvetica, Arial, sans-serif;
+            background: #f5f6f8;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+        }
+
+        .card {
+            background: #fff;
+            border-radius: 10px;
+            box-shadow: 0 6px 20px rgba(0, 0, 0, .08);
+            width: 100%;
+            max-width: 420px;
+            padding: 28px;
+        }
+
+        h2 {
+            margin: 0 0 16px;
+        }
+
+        .field {
+            margin-bottom: 14px;
+            max-width: 395px;
+        }
+
+        .field label {
+            display: block;
+            margin-bottom: 6px;
+            font-size: 14px;
+            color: #333;
+        }
+
+        .field input {
+            width: 100%;
+            padding: 12px 12px;
+            border: 1px solid #d9dbe0;
+            border-radius: 8px;
+            font-size: 16px;
+        }
+
+        .btn {
+            display: block;
+            width: 100%;
+            margin-top: 10px;
+            padding: 12px 16px;
+            font-weight: 600;
+            font-size: 16px;
+            background: #1877f2;
+            color: #fff;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+        }
+
+        .btn:disabled {
+            opacity: .5;
+            cursor: not-allowed;
+        }
+
+        .note {
+            font-size: 12px;
+            color: #666;
+            margin-top: 10px;
+        }
+
+        .success,
+        .error {
+            margin-top: 12px;
+            font-size: 14px;
+        }
+
+        .success {
+            color: #0a8f3e;
+        }
+
+        .error {
+            color: #c62828;
+        }
+
+        .hint {
+            font-size: 12px;
+            color: #c62828;
+            margin-top: 6px;
+            display: none;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="card">
+        <h2>Оставьте контакты</h2>
+
+        <form id="lead-form" novalidate>
+            <div class="field">
+                <label for="first_name">Имя</label>
+                <input id="first_name" name="first_name" autocomplete="given-name" required />
+                <div id="err-first_name" class="hint"></div>
+            </div>
+
+            <div class="field">
+                <label for="last_name">Фамилия</label>
+                <input id="last_name" name="last_name" autocomplete="family-name" required />
+                <div id="err-last_name" class="hint"></div>
+            </div>
+
+            <div class="field">
+                <label for="phone">Телефон</label>
+                <input id="phone" name="phone" inputmode="tel" placeholder="+380501234567" required />
+                <div id="err-phone" class="hint"></div>
+            </div>
+
+            <div class="field">
+                <label for="email">Email</label>
+                <input id="email" name="email" type="email" placeholder="name@example.com" required />
+                <div id="err-email" class="hint"></div>
+            </div>
+
+            <button class="btn" id="submit-btn" type="submit">Отправить</button>
+
+            <div id="msg" class="success" style="display:none;"></div>
+            <div id="err" class="error" style="display:none;"></div>
+        </form>
+
+
+    </div>
+
+    <script>
+        // ====== НАСТРОЙКА: endpoint (позже можно заменить на success.php) ======
+        const ENDPOINT = "success.php"; 
+
+        // ====== НАСТРОЙКИ ВАЛИДАЦИИ ======
+        // Операторские коды UA: оставил только 050 и 099 (как вы просили). Добавляйте при необходимости.
+        const ALLOWED_UA_PREFIXES = ["039", "050", "063", "066", "067", "068", "073", "091", "092", "093", "094", "095", "096", "097", "098", "099"];
+        // Опции email-валидации
+        const EMAIL_OPTIONS = {
+            requireMx: true,       // требовать MX-запись домена
+            failOnMxError: false,  // блокировать при сетевой ошибке MX-проверки (лучше false на фронте)
+            blockDisposable: true  // блокировать одноразовые домены
+        };
+        // Короткий список disposable-доменов (можно расширять)
+        const DISPOSABLE_DOMAINS = new Set([
+            "mailinator.com", "mailinator.net", "mailinator.org",
+            "10minutemail.com", "10minutemail.net", "10minemail.com", "temp-mail.org", "temp-mail.io",
+            "guerrillamail.com", "guerrillamail.net", "sharklasers.com",
+            "yopmail.com", "yopmail.fr", "yopmail.net",
+            "trashmail.com", "trashmail.de", "getnada.com", "nada.ltd", "dropmail.me",
+            "moakt.com", "tmail.ws", "dispostable.com", "linshi-email.com",
+            "fakemail.net", "burnermail.io", "maildrop.cc", "throwawaymail.com",
+            "tempmailo.com", "tempmail.dev", "mintemail.com", "mytemp.email",
+            "mail7.io", "emailondeck.com", "instantemailaddress.com", "inboxbear.com"
+        ]);
+
+        // ====== УТИЛИТЫ ======
+        function showFieldError(id, text) {
+            const el = document.getElementById("err-" + id);
+            if (!el) return;
+            el.textContent = text || "";
+            el.style.display = text ? "block" : "none";
+        }
+        function clearFieldErrors() {
+            ["first_name", "last_name", "phone", "email"].forEach(f => showFieldError(f, ""));
+        }
+
+        // читаем параметр из URL, а если нет — пытаемся взять из макроса Кейтаро
+        function getParamOrMacro(name, macroFallback) {
+            const params = new URLSearchParams(window.location.search);
+            const fromQuery = params.get(name);
+            if (fromQuery !== null && fromQuery !== "") return fromQuery; // URLSearchParams уже декодирует
+            const macro = macroFallback;
+            if (macro && !(macro.startsWith("{") && macro.endsWith("}"))) return macro;
+            return null;
+        }
+
+        // Собираем техполя (из URL или макросов)
+        function getTechData() {
+            const form_id = getParamOrMacro("form_id", "{sub_id_1}");
+            const ip = getParamOrMacro("ip", "{ip}");
+            const geo = getParamOrMacro("geo", null) || getParamOrMacro("country", "{country}");
+            const osName = getParamOrMacro("os", "{os}");
+            const osVer = getParamOrMacro("os_version", "{os_version}");
+            const deviceType = getParamOrMacro("device_type", "{device_type:en}");
+            const deviceModel = getParamOrMacro("device_model", "{device_model}");
+            const browserName = getParamOrMacro("browser", "{browser}");
+            const browserVer = getParamOrMacro("browser_version", "{browser_version}");
+            const ua = getParamOrMacro("user_agent", "{user_agent}") || navigator.userAgent || null;
+            let sub_id = getParamOrMacro("sub_id", "{sub_id_2}");
+
+            if (!sub_id && form_id) sub_id = `form_${form_id}`;
+
+            const os = [osName, osVer].filter(Boolean).join(" ").trim() || null;
+            const device = [deviceType, deviceModel].filter(Boolean).join(" ").trim() || null;
+            const browser = [browserName, browserVer].filter(Boolean).join(" ").trim() || null;
+
+            return { form_id: form_id || null, ip: ip || null, geo: geo || null, os, device, browser, user_agent: ua, sub_id: sub_id || null };
+        }
+
+        // ====== ВАЛИДАЦИЯ ТЕЛЕФОНА С УЧЁТОМ КОДОВ ======
+        function normalizeUaPhone(raw) {
+            // оставляем только цифры
+            const digits = (raw || "").replace(/\D+/g, "");
+            if (!digits) return { local: "", prefix: "" };
+
+            // Приводим к "локальному" формату 0XXXXXXXXX (10 цифр)
+            if (digits.startsWith("380") && digits.length >= 12) {
+                const local = "0" + digits.slice(3); // 380XXXXXXXXX -> 0XXXXXXXXX
+                return { local: local.slice(0, 10), prefix: local.slice(0, 3) };
+            }
+            if (digits.startsWith("80") && digits.length >= 11) {
+                const local = "0" + digits.slice(2); // 80XXXXXXXXX -> 0XXXXXXXXX
+                return { local: local.slice(0, 10), prefix: local.slice(0, 3) };
+            }
+            if (digits.startsWith("0") && digits.length >= 10) {
+                const local = digits.slice(0, 10);
+                return { local, prefix: local.slice(0, 3) };
+            }
+
+            // если пришло 9 цифр без ведущего нуля (например 501234567)
+            if (/^\d{9}$/.test(digits)) {
+                const local = "0" + digits;
+                return { local, prefix: local.slice(0, 3) };
+            }
+
+            return { local: digits, prefix: digits.slice(0, 3) };
+        }
+
+        function isAllowedUaPrefix(prefix) {
+            return ALLOWED_UA_PREFIXES.includes(prefix);
+        }
+
+        function validatePhoneUa(raw) {
+            const { local, prefix } = normalizeUaPhone(raw);
+            if (!/^\d{10}$/.test(local)) {
+                return { ok: false, msg: "Введіть коректний номер у форматі UA (наприклад, +380501234567)." };
+            }
+            if (!isAllowedUaPrefix(prefix)) {
+                return { ok: false, msg: `Дозволені лише коди: ${ALLOWED_UA_PREFIXES.join(", ")}.` };
+            }
+            return { ok: true, normalized: local };
+        }
+
+        // ====== ВАЛИДАЦИЯ EMAIL ======
+        function isValidEmailFormat(email) {
+            // RFC 5322-приближенный, но без экзотики; запрещаем подряд точки и домены без точки
+            const re = /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i;
+            if (!re.test(email)) return false;
+            if (email.includes("..")) return false;
+            const [, domain] = email.split("@");
+            if (!domain || domain.startsWith("-") || domain.endsWith("-")) return false;
+            if (/^\d{1,3}(\.\d{1,3}){3}$/.test(domain)) return false; // домен-IPv4
+            return true;
+        }
+
+        function getEmailDomain(email) {
+            const at = email.lastIndexOf("@");
+            return at > -1 ? email.slice(at + 1).toLowerCase().trim() : "";
+        }
+
+        function isDisposableDomain(domain) {
+            if (!domain) return false;
+            if (DISPOSABLE_DOMAINS.has(domain)) return true;
+            // также проверим поддомены disposable-провайдеров
+            for (const d of DISPOSABLE_DOMAINS) {
+                if (domain === d) return true;
+                if (domain.endsWith("." + d)) return true;
+            }
+            return false;
+        }
+
+        async function hasMxRecords(domain, timeoutMs = 3000) {
+            // DNS over HTTPS (Google). В большинстве браузеров есть CORS.
+            const controller = new AbortController();
+            const t = setTimeout(() => controller.abort(), timeoutMs);
+            try {
+                const url = `https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=MX`;
+                const res = await fetch(url, { signal: controller.signal });
+                if (!res.ok) return false;
+                const data = await res.json();
+                // Ответ с полем "Answer" и хотя бы одной MX-записью
+                const has = Array.isArray(data.Answer) && data.Answer.some(a => a.type === 15 || /mail-exchanger/i.test(a.data || ""));
+                return !!has;
+            } catch (e) {
+                if (EMAIL_OPTIONS.failOnMxError) return false;
+                // при сетевой ошибке возвращаем null (не знаем)
+                return null;
+            } finally {
+                clearTimeout(t);
+            }
+        }
+
+        // ====== ЗАПОЛНЕНИЕ КАРТОЧКИ "ВАШИ ДАННЫЕ" ======
+        function fillVisitorCardFrom(tech) {
+            function looksLikeMacro(txt) {
+                const t = (txt || "").trim();
+                return t.startsWith("{") && t.endsWith("}");
+            }
+            function setIfMacro(id, value) {
+                const el = document.getElementById(id);
+                if (!el) return;
+                if (looksLikeMacro(el.textContent)) el.textContent = value || "-";
+            }
+            setIfMacro("show-ip", tech.ip);
+            setIfMacro("show-geo", tech.geo);
+            const osEl = document.getElementById("show-os"); if (osEl && looksLikeMacro(osEl.textContent)) osEl.textContent = tech.os || "-";
+            const devEl = document.getElementById("show-device"); if (devEl && looksLikeMacro(devEl.textContent)) devEl.textContent = tech.device || "-";
+            const brEl = document.getElementById("show-browser"); if (brEl && looksLikeMacro(brEl.textContent)) brEl.textContent = tech.browser || "-";
+            setIfMacro("show-ua", tech.user_agent);
+        }
+
+        const form = document.getElementById("lead-form");
+        const msg = document.getElementById("msg");
+        const err = document.getElementById("err");
+        const btn = document.getElementById("submit-btn");
+
+        document.addEventListener("DOMContentLoaded", function () {
+            const tech = getTechData();
+            fillVisitorCardFrom(tech);
+        });
+
+        form.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            msg.style.display = "none";
+            err.style.display = "none";
+            clearFieldErrors();
+
+            const first_name = document.getElementById("first_name").value.trim();
+            const last_name = document.getElementById("last_name").value.trim();
+            const phone = document.getElementById("phone").value.trim();
+            const email = document.getElementById("email").value.trim();
+
+            // Базовые проверки
+            if (!first_name) { showFieldError("first_name", "Введите имя."); }
+            if (!last_name) { showFieldError("last_name", "Введите фамилию."); }
+            if (!phone) { showFieldError("phone", "Введіть номер телефону."); }
+            if (!email) { showFieldError("email", "Введіть email."); }
+
+            if (!first_name || !last_name || !phone || !email) {
+                err.textContent = "Заполните все поля.";
+                err.style.display = "block";
+                return;
+            }
+
+            // Телефон: код оператора
+            const ph = validatePhoneUa(phone);
+            if (!ph.ok) {
+                showFieldError("phone", ph.msg);
+                err.textContent = "Исправьте ошибки в телефоне.";
+                err.style.display = "block";
+                return;
+            }
+
+            // Email: формат
+            if (!isValidEmailFormat(email)) {
+                showFieldError("email", "Некорректний формат email.");
+                err.textContent = "Исправьте ошибки в email.";
+                err.style.display = "block";
+                return;
+            }
+
+            // Email: домен
+            const domain = getEmailDomain(email);
+            if (EMAIL_OPTIONS.blockDisposable && isDisposableDomain(domain)) {
+                showFieldError("email", "Одноразові email-адреси заборонені.");
+                err.textContent = "Исправьте ошибки в email.";
+                err.style.display = "block";
+                return;
+            }
+
+            // Email: MX-запись домена
+            let mxOk = true, mxUnknown = false;
+            if (EMAIL_OPTIONS.requireMx) {
+                const hasMx = await hasMxRecords(domain);
+                if (hasMx === false) {
+                    mxOk = false;
+                } else if (hasMx === null) {
+                    mxUnknown = true;
+                }
+            }
+            if (!mxOk) {
+                showFieldError("email", "Домен email не має MX-запису (схоже, вигаданий).");
+                err.textContent = "Исправьте ошибки в email.";
+                err.style.display = "block";
+                return;
+            }
+            if (mxUnknown) {
+                // мягкое предупреждение (не блокируем отправку)
+                showFieldError("email", "Не вдалося перевірити MX (мережа/CORS). Відправляємо як є.");
+                // не показываем общий err — это не блокирующая ситуация
+            }
+
+            const tech = getTechData();
+
+            // Финальный JSON (плоская структура)
+            const payload = {
+                first_name,
+                last_name,
+                phone: ph.normalized || phone,
+                email,
+                form_id: tech.form_id,
+                ip: tech.ip,
+                geo: tech.geo,
+                os: tech.os,
+                device: tech.device,
+                browser: tech.browser,
+                user_agent: tech.user_agent,
+                sub_id: tech.sub_id
+                // при необходимости добавите: cid: tech.sub_id
+            };
+
+            if (!ENDPOINT) {
+                console.log("LEAD JSON:", payload);
+                msg.textContent = "Данные подготовлены (смотри консоль).";
+                msg.style.display = "block";
+                return;
+            }
+
+            btn.disabled = true;
+            try {
+                const res = await fetch(ENDPOINT, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json(); // <- читаем JSON от PHP
+                if (!res.ok) throw new Error("Сервер ответил статусом " + res.status);
+                if (data && data.redirect) {            // если пришла ссылка из CRM/или fallback
+                    window.location.href = data.redirect; // мгновенный редирект
+                    return;
+                }
+                msg.textContent = "Заявка отправлена!";
+                msg.style.display = "block";
+                form.reset();
+            } catch (e2) {
+                err.textContent = "Ошибка отправки: " + e2.message;
+                err.style.display = "block";
+            } finally {
+                btn.disabled = false;
+            }
+        });
+    </script>
+</body>
+
+</html>
