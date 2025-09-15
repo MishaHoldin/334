@@ -9,14 +9,13 @@ const SHARED_SECRET = process.env.SHARED_SECRET; // придумайте стр�
 app.use(express.json()); // парсим JSON
 
 app.post('/webhook', (req, res) => {
-  // простая проверка секрета из тела
+  console.log('⇢ /webhook hit', req.headers['content-type'], JSON.stringify(req.body));
   const ok = req.body && req.body.secret && req.body.secret === SHARED_SECRET;
-  if (!ok) return res.status(401).json({ ok: false, error: 'invalid secret' });
-
-  // тут ваша логика обработки
+  if (!ok) {
+    console.log('✖ invalid secret. Expected set?', Boolean(SHARED_SECRET), 'got:', req.body && req.body.secret);
+    return res.status(401).json({ ok: false, error: 'invalid secret' });
+  }
   console.log('✅ Got payload from Apps Script:', JSON.stringify(req.body, null, 2));
-
-  // отвечаем быстро
   res.json({ ok: true });
 });
 
